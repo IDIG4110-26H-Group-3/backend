@@ -1,0 +1,78 @@
+package no.ntnu.smarthouse
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class UserDto(
+    val id: String,
+    val name: String,
+    val email: String,
+    val role: String,
+)
+
+@Serializable
+data class LoginRequest(val email: String, val password: String)
+
+@Serializable
+data class LoginResponse(val token: String, val user: UserDto)
+
+@Serializable
+data class HouseStatusDto(
+    val address: String,
+    val mode: String,
+    val armed: Boolean,
+    val entrySensorsClosed: Int,
+    val entrySensorsTotal: Int,
+)
+
+@Serializable
+data class ActivityEntryDto(
+    val id: String,
+    val text: String,
+    val tone: String,
+    val timestamp: String,
+)
+
+@Serializable
+data class UpdateHouseModeRequest(val mode: String)
+
+@Serializable
+data class RoomDto(val id: String, val name: String)
+
+@Serializable
+data class DeviceDto(
+    val id: String,
+    val name: String,
+    val type: String,
+    val roomId: String,
+    val online: Boolean,
+    val enabled: Boolean,
+    val batteryLevel: Int?,
+    val stateText: String,
+    val lastSeen: String,
+)
+
+@Serializable
+data class AvailableDeviceDto(
+    val networkId: String,
+    val name: String,
+    val type: String,
+    val address: String?,
+)
+
+@Serializable
+data class CreateDeviceRequest(
+    val networkId: String,
+    val name: String,
+    val roomId: String,
+)
+
+@Serializable
+data class UpdateDeviceRequest(
+    val enabled: Boolean? = null,
+    val name: String? = null,
+    val roomId: String? = null,
+)
+
+@Serializable
+data class ErrorResponse(val message: String)
