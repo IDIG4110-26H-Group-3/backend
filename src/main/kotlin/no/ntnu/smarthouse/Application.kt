@@ -54,8 +54,18 @@ class SessionStore {
 
 fun Application.module() = configureSmartHouse()
 
+private fun configuredRepository(): SmartHomeRepository {
+    val jdbcUrl = System.getenv("ALERTS_JDBC_URL")?.trim()?.takeIf(String::isNotEmpty)
+        ?: return InMemorySmartHomeRepository()
+    val username = System.getenv("ALERTS_DB_USER")
+        ?: throw IllegalStateException("ALERTS_DB_USER is required when ALERTS_JDBC_URL is set.")
+    val password = System.getenv("ALERTS_DB_PASSWORD")
+        ?: throw IllegalStateException("ALERTS_DB_PASSWORD is required when ALERTS_JDBC_URL is set.")
+    return PostgresAlertSmartHomeRepository(jdbcUrl, username, password)
+}
+
 fun Application.configureSmartHouse(
-    repository: SmartHomeRepository = InMemorySmartHomeRepository(),
+    repository: SmartHomeRepository = configuredRepository(),
     sessions: SessionStore = SessionStore(),
     allowedOrigins: List<String> = System.getenv("CORS_ALLOWED_ORIGINS")
         ?.split(',')
@@ -153,6 +163,10 @@ fun Application.configureSmartHouse(
                         throw ApiException(400, "Limit must be a number.")
                     }
                     call.respond(repository.activity(limit))
+                }
+                get("/alerts") {
+                    val userId = call.requirePrincipal().user.id
+                    call.respond(repository.alerts(userId).filter { it.status != AlertStatus.DISMISSED })
                 }
 
                 get("/rooms") {

@@ -30,6 +30,7 @@ class ApiTest {
 
         assertEquals(HttpStatusCode.OK, client.get("/api/health").status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/house").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/alerts").status)
 
         val login = client.post("/api/auth/login") {
             contentType(ContentType.Application.Json)
@@ -42,6 +43,60 @@ class ApiTest {
         assertEquals(HttpStatusCode.OK, client.get("/api/auth/me") { bearer(token) }.status)
         assertEquals(HttpStatusCode.NoContent, client.post("/api/auth/logout") { bearer(token) }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/auth/me") { bearer(token) }.status)
+    }
+
+    @Test
+    fun `alerts returns authenticated user's non-dismissed alerts`() = testApplication {
+        val alerts = listOf(
+            AlertDto(
+                id = "alert-1",
+                title = "Sensor warning",
+                description = "A sensor reported an issue.",
+                severity = AlertSeverity.WARNING,
+                status = AlertStatus.OPEN,
+                createdAt = "2026-10-08T10:00:00Z",
+                deviceId = "device-1",
+                correlatedSensorCount = 2,
+            ),
+            AlertDto(
+                id = "alert-2",
+                title = "Resolved notification",
+                description = "This alert was dismissed.",
+                severity = AlertSeverity.INFO,
+                status = AlertStatus.DISMISSED,
+                createdAt = "2026-10-08T09:00:00Z",
+                deviceId = null,
+                correlatedSensorCount = 1,
+            ),
+        )
+        val repository = AlertTestRepository(alerts)
+        configureTestApp(repository)
+        val token = login()
+
+        val response = client.get("/api/alerts") { bearer(token) }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val result = Json.parseToJsonElement(response.bodyAsText()).jsonArray
+        assertEquals(1, result.size)
+        val alert = result.single().jsonObject
+        assertEquals("alert-1", alert["id"]!!.jsonPrimitive.content)
+        assertEquals("WARNING", alert["severity"]!!.jsonPrimitive.content)
+        assertEquals("OPEN", alert["status"]!!.jsonPrimitive.content)
+        assertEquals("2026-10-08T10:00:00Z", alert["createdAt"]!!.jsonPrimitive.content)
+        assertEquals("device-1", alert["deviceId"]!!.jsonPrimitive.content)
+        assertEquals(2, alert["correlatedSensorCount"]!!.jsonPrimitive.content.toInt())
+        assertEquals("u1", repository.requestedUserId)
+    }
+
+    @Test
+    fun `alerts returns an empty array when the repository has no alerts`() = testApplication {
+        configureTestApp()
+        val token = login()
+
+        val response = client.get("/api/alerts") { bearer(token) }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(0, Json.parseToJsonElement(response.bodyAsText()).jsonArray.size)
     }
 
     @Test
@@ -128,13 +183,27 @@ class ApiTest {
         return Json.parseToJsonElement(response.bodyAsText()).jsonObject["token"]!!.jsonPrimitive.content
     }
 
-    private fun io.ktor.server.testing.ApplicationTestBuilder.configureTestApp() {
+    private fun io.ktor.server.testing.ApplicationTestBuilder.configureTestApp(
+        repository: SmartHomeRepository = InMemorySmartHomeRepository(),
+    ) {
         environment { config = MapApplicationConfig() }
-        application { module() }
+        application { configureSmartHouse(repository = repository) }
     }
 
     private fun io.ktor.client.request.HttpRequestBuilder.bearer(token: String) {
         header(HttpHeaders.Authorization, "Bearer $token")
+    }
+
+    private class AlertTestRepository(
+        private val alerts: List<AlertDto>,
+    ) : SmartHomeRepository by InMemorySmartHomeRepository() {
+        var requestedUserId: String? = null
+            private set
+
+        override fun alerts(userId: String): List<AlertDto> {
+            requestedUserId = userId
+            return alerts
+        }
     }
 
 }

@@ -75,4 +75,30 @@ data class UpdateDeviceRequest(
 )
 
 @Serializable
+enum class AlertSeverity {
+    CRITICAL,
+    WARNING,
+    INFO,
+}
+
+@Serializable
+enum class AlertStatus {
+    OPEN,
+    ACKNOWLEDGED,
+    DISMISSED,
+}
+
+@Serializable
+data class AlertDto(
+    val id: String,
+    val title: String,
+    val description: String,
+    val severity: AlertSeverity,
+    val status: AlertStatus,
+    val createdAt: String,
+    val deviceId: String?,
+    val correlatedSensorCount: Int,
+)
+
+@Serializable
 data class ErrorResponse(val message: String)

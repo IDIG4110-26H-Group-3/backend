@@ -8,6 +8,7 @@ interface SmartHomeRepository {
     fun houseStatus(): HouseStatusDto
     fun setHouseMode(mode: String): HouseStatusDto
     fun activity(limit: Int): List<ActivityEntryDto>
+    fun alerts(userId: String): List<AlertDto>
     fun rooms(): List<RoomDto>
     fun devices(): List<DeviceDto>
     fun availableDevices(): List<AvailableDeviceDto>
@@ -99,6 +100,9 @@ class InMemorySmartHomeRepository : SmartHomeRepository {
         if (limit !in 1..100) throw ApiException(400, "Limit must be between 1 and 100.")
         return activityData.sortedByDescending { Instant.parse(it.timestamp) }.take(limit)
     }
+
+    @Synchronized
+    override fun alerts(userId: String): List<AlertDto> = emptyList()
 
     @Synchronized
     override fun rooms(): List<RoomDto> = roomData.toList()
