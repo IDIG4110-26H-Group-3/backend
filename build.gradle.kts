@@ -4,6 +4,7 @@ plugins {
     kotlin("jvm") version "2.0.21"
     kotlin("plugin.serialization") version "2.0.21"
     application
+    id("com.gradleup.shadow") version "8.3.5"
 }
 
 group = "no.ntnu.smarthouse"
@@ -48,4 +49,8 @@ application {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.shadowJar {
+    mergeServiceFiles()
 }
