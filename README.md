@@ -52,6 +52,45 @@ backend stores a BCrypt password hash in `users.password_hash`.
 `POST /api/auth/login` checks the supplied password against that stored hash.
 The database enforces case-insensitive email uniqueness.
 
+### Verify account registration and login
+
+With the Cloud database running and the backend configured with the
+`SMART_HOME_*` database variables above, start the backend:
+
+```bash
+./gradlew run
+```
+
+In another terminal, register an account. A successful request returns
+`201 Created` and a bearer token:
+
+```bash
+curl -i -X POST http://localhost:8080/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Test User","email":"test@example.com","password":"replace-with-a-test-password"}'
+```
+
+Log in with the same email and password; this should return `200 OK`. A
+deliberately incorrect password should return `401 Unauthorized`:
+
+```bash
+curl -i -X POST http://localhost:8080/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"test@example.com","password":"replace-with-a-test-password"}'
+```
+
+To verify the registered account was persisted as a hash, query the Cloud DB
+from the database repository:
+
+```bash
+docker compose -f cloud/docker-compose.yml exec -T cloud-db \
+  psql -U postgres -d cloud -c \
+  "SELECT email, left(password_hash, 7) AS hash_prefix FROM users WHERE lower(email) = lower('test@example.com');"
+```
+
+The hash prefix should look like `$2a$12$`; do not store or publish plaintext
+passwords or real database credentials in the repository.
+
 The readings route requires a Cloud device UUID and returns newest-first
 results (default limit 20, maximum 500); a registered device without readings
 returns `[]`. Local mock device IDs are not Cloud UUIDs. The existing
