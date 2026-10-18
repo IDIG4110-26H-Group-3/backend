@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class ApiTest {
@@ -34,7 +35,7 @@ class ApiTest {
 
         val login = client.post("/api/auth/login") {
             contentType(ContentType.Application.Json)
-            setBody("""{"email":"resident@example.com","password":"demo1234"}""")
+            setBody("""{"email":"owner@house.no","password":"demo1234"}""")
         }
         assertEquals(HttpStatusCode.OK, login.status)
         val token = Json.parseToJsonElement(login.bodyAsText()).jsonObject["token"]!!.jsonPrimitive.content
@@ -43,6 +44,41 @@ class ApiTest {
         assertEquals(HttpStatusCode.OK, client.get("/api/auth/me") { bearer(token) }.status)
         assertEquals(HttpStatusCode.NoContent, client.post("/api/auth/logout") { bearer(token) }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/auth/me") { bearer(token) }.status)
+    }
+
+    @Test
+    fun `account registration hashes password and supports login`() = testApplication {
+        val repository = InMemorySmartHomeRepository()
+        configureTestApp(repository)
+        val registration = client.post("/api/auth/register") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"Test Resident","email":"resident@example.com","password":"safe-pass"}""")
+        }
+        assertEquals(HttpStatusCode.Created, registration.status)
+        val createdUser = Json.parseToJsonElement(registration.bodyAsText()).jsonObject["user"]!!.jsonObject
+        assertEquals("resident@example.com", createdUser["email"]!!.jsonPrimitive.content)
+        val storedCredentials = repository.findUserByEmail("resident@example.com")
+        assertNotNull(storedCredentials)
+        assertNotEquals("safe-pass", storedCredentials.passwordHash)
+        assertTrue(PasswordHasher.verify("safe-pass", storedCredentials.passwordHash))
+
+        val login = client.post("/api/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"email":"RESIDENT@example.com","password":"safe-pass"}""")
+        }
+        assertEquals(HttpStatusCode.OK, login.status)
+
+        val wrongPassword = client.post("/api/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"email":"resident@example.com","password":"wrong"}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, wrongPassword.status)
+
+        val duplicate = client.post("/api/auth/register") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"Duplicate","email":"RESIDENT@example.com","password":"safe-pass"}""")
+        }
+        assertEquals(HttpStatusCode.Conflict, duplicate.status)
     }
 
     @Test
@@ -97,6 +133,46 @@ class ApiTest {
 
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(0, Json.parseToJsonElement(response.bodyAsText()).jsonArray.size)
+    }
+
+    @Test
+    fun `device readings returns the requested database readings`() = testApplication {
+        val reading = SensorReadingDto(
+            deviceId = "00000000-0000-0000-0000-000000000001",
+            eventTime = "2026-10-08T10:00:00Z",
+            valueNumeric = 21.5,
+            valueBool = null,
+            valueText = null,
+            valueJson = null,
+            quality = 100,
+        )
+        val repository = ReadingTestRepository(reading)
+        configureTestApp(repository)
+        val token = login()
+
+        val response = client.get("/api/devices/${reading.deviceId}/readings?limit=5") { bearer(token) }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val result = Json.parseToJsonElement(response.bodyAsText()).jsonArray.single().jsonObject
+        assertEquals(reading.deviceId, result["deviceId"]!!.jsonPrimitive.content)
+        assertEquals("2026-10-08T10:00:00Z", result["eventTime"]!!.jsonPrimitive.content)
+        assertEquals("21.5", result["valueNumeric"]!!.jsonPrimitive.content)
+        assertEquals("100", result["quality"]!!.jsonPrimitive.content)
+        assertEquals(5, repository.requestedLimit)
+    }
+
+    @Test
+    fun `device readings validates UUID and limit`() = testApplication {
+        configureTestApp()
+        val token = login()
+
+        val invalidDeviceId = client.get("/api/devices/not-a-uuid/readings") { bearer(token) }
+        val invalidLimit = client.get(
+            "/api/devices/00000000-0000-0000-0000-000000000001/readings?limit=501",
+        ) { bearer(token) }
+
+        assertEquals(HttpStatusCode.BadRequest, invalidDeviceId.status)
+        assertEquals(HttpStatusCode.BadRequest, invalidLimit.status)
     }
 
     @Test
@@ -206,4 +282,15 @@ class ApiTest {
         }
     }
 
+    private class ReadingTestRepository(
+        private val reading: SensorReadingDto,
+    ) : SmartHomeRepository by InMemorySmartHomeRepository() {
+        var requestedLimit: Int? = null
+            private set
+
+        override fun deviceReadings(deviceId: String, limit: Int): List<SensorReadingDto> {
+            requestedLimit = limit
+            return listOf(reading)
+        }
+    }
 }

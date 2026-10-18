@@ -55,13 +55,14 @@ class SessionStore {
 fun Application.module() = configureSmartHouse()
 
 private fun configuredRepository(): SmartHomeRepository {
-    val jdbcUrl = System.getenv("ALERTS_JDBC_URL")?.trim()?.takeIf(String::isNotEmpty)
+    val jdbcUrl = (System.getenv("SMART_HOME_JDBC_URL") ?: System.getenv("ALERTS_JDBC_URL"))
+        ?.trim()?.takeIf(String::isNotEmpty)
         ?: return InMemorySmartHomeRepository()
-    val username = System.getenv("ALERTS_DB_USER")
-        ?: throw IllegalStateException("ALERTS_DB_USER is required when ALERTS_JDBC_URL is set.")
-    val password = System.getenv("ALERTS_DB_PASSWORD")
-        ?: throw IllegalStateException("ALERTS_DB_PASSWORD is required when ALERTS_JDBC_URL is set.")
-    return PostgresAlertSmartHomeRepository(jdbcUrl, username, password)
+    val username = System.getenv("SMART_HOME_DB_USER") ?: System.getenv("ALERTS_DB_USER")
+        ?: throw IllegalStateException("SMART_HOME_DB_USER is required when SMART_HOME_JDBC_URL is set.")
+    val password = System.getenv("SMART_HOME_DB_PASSWORD") ?: System.getenv("ALERTS_DB_PASSWORD")
+        ?: throw IllegalStateException("SMART_HOME_DB_PASSWORD is required when SMART_HOME_JDBC_URL is set.")
+    return PostgresSmartHomeRepository(jdbcUrl, username, password)
 }
 
 fun Application.configureSmartHouse(
@@ -131,12 +132,31 @@ fun Application.configureSmartHouse(
             post("/auth/login") {
                 val request = call.receive<LoginRequest>()
                 if (request.email.isBlank()) throw ApiException(400, "Email is required.")
-                if (request.password != DEMO_PASSWORD) {
-                    throw ApiException(401, "Wrong email or password")
+                if (request.password.isEmpty()) throw ApiException(400, "Password is required.")
+                if (!PasswordHasher.accepts(request.password)) {
+                    throw ApiException(400, "Password must be no more than 72 UTF-8 bytes.")
                 }
-                val user = repository.user().copy(email = request.email.trim())
+                val credentials = repository.findUserByEmail(request.email.trim())
+                if (credentials == null || !PasswordHasher.verify(request.password, credentials.passwordHash)) {
+                    throw ApiException(401, "Wrong email or password.")
+                }
+                val user = credentials.user
                 val token = sessions.create(user)
                 call.respond(LoginResponse(token, user))
+            }
+            post("/auth/register") {
+                val request = call.receive<CreateAccountRequest>()
+                val name = request.name.trim()
+                val email = request.email.trim()
+                if (name.isEmpty()) throw ApiException(400, "Name is required.")
+                if (email.isEmpty()) throw ApiException(400, "Email is required.")
+                if (request.password.isEmpty()) throw ApiException(400, "Password is required.")
+                if (!PasswordHasher.accepts(request.password)) {
+                    throw ApiException(400, "Password must be no more than 72 UTF-8 bytes.")
+                }
+                val user = repository.createUser(name, email, PasswordHasher.hash(request.password))
+                val token = sessions.create(user)
+                call.respond(HttpStatusCode.Created, LoginResponse(token, user))
             }
 
             authenticate("bearer-auth") {
@@ -169,6 +189,24 @@ fun Application.configureSmartHouse(
                     call.respond(repository.alerts(userId).filter { it.status != AlertStatus.DISMISSED })
                 }
 
+                get("/devices/{id}/readings") {
+                    val id = call.parameters["id"] ?: throw ApiException(400, "Device id is required.")
+                    val parsedId = try {
+                        UUID.fromString(id)
+                    } catch (_: IllegalArgumentException) {
+                        throw ApiException(400, "Device id must be a UUID.")
+                    }
+                    if (!parsedId.toString().equals(id, ignoreCase = true)) {
+                        throw ApiException(400, "Device id must be a UUID.")
+                    }
+                    val limitParameter = call.request.queryParameters["limit"]
+                    val limit = limitParameter?.toIntOrNull() ?: if (limitParameter == null) 20 else {
+                        throw ApiException(400, "Limit must be a number.")
+                    }
+                    if (limit !in 1..500) throw ApiException(400, "Limit must be between 1 and 500.")
+                    call.respond(repository.deviceReadings(parsedId.toString(), limit))
+                }
+
                 get("/rooms") {
                     call.respond(repository.rooms())
                 }
@@ -198,8 +236,6 @@ fun Application.configureSmartHouse(
 
 private fun ApplicationCall.requirePrincipal(): SessionPrincipal =
     principal<SessionPrincipal>() ?: throw ApiException(401, "Not signed in.")
-
-private const val DEMO_PASSWORD = "demo1234"
 
 fun main(args: Array<String>) {
     io.ktor.server.netty.EngineMain.main(args)

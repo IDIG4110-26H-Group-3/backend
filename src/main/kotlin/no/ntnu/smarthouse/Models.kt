@@ -1,6 +1,7 @@
 package no.ntnu.smarthouse
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 @Serializable
 data class UserDto(
@@ -12,6 +13,9 @@ data class UserDto(
 
 @Serializable
 data class LoginRequest(val email: String, val password: String)
+
+@Serializable
+data class CreateAccountRequest(val name: String, val email: String, val password: String)
 
 @Serializable
 data class LoginResponse(val token: String, val user: UserDto)
@@ -98,6 +102,17 @@ data class AlertDto(
     val createdAt: String,
     val deviceId: String?,
     val correlatedSensorCount: Int,
+)
+
+@Serializable
+data class SensorReadingDto(
+    val deviceId: String,
+    val eventTime: String,
+    val valueNumeric: Double?,
+    val valueBool: Boolean?,
+    val valueText: String?,
+    val valueJson: JsonElement?,
+    val quality: Int?,
 )
 
 @Serializable

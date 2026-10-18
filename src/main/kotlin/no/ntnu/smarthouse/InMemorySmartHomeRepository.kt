@@ -2,13 +2,17 @@ package no.ntnu.smarthouse
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 interface SmartHomeRepository {
     fun user(): UserDto
+    fun findUserByEmail(email: String): UserCredentials?
+    fun createUser(name: String, email: String, passwordHash: String): UserDto
     fun houseStatus(): HouseStatusDto
     fun setHouseMode(mode: String): HouseStatusDto
     fun activity(limit: Int): List<ActivityEntryDto>
     fun alerts(userId: String): List<AlertDto>
+    fun deviceReadings(deviceId: String, limit: Int): List<SensorReadingDto>
     fun rooms(): List<RoomDto>
     fun devices(): List<DeviceDto>
     fun availableDevices(): List<AvailableDeviceDto>
@@ -17,10 +21,15 @@ interface SmartHomeRepository {
     fun deleteDevice(id: String)
 }
 
+data class UserCredentials(val user: UserDto, val passwordHash: String)
+
 class ApiException(val status: Int, override val message: String) : RuntimeException(message)
 
 class InMemorySmartHomeRepository : SmartHomeRepository {
     private val owner = UserDto("u1", "Navn Navnsen", "owner@house.no", "OWNER")
+    private val usersByEmail = mutableMapOf(
+        owner.email.lowercase() to UserCredentials(owner, PasswordHasher.hash("demo1234")),
+    )
 
     private var house = HouseStatusDto(
         address = "Gatenavn 33",
@@ -77,6 +86,18 @@ class InMemorySmartHomeRepository : SmartHomeRepository {
     override fun user(): UserDto = owner
 
     @Synchronized
+    override fun findUserByEmail(email: String): UserCredentials? = usersByEmail[email.lowercase()]
+
+    @Synchronized
+    override fun createUser(name: String, email: String, passwordHash: String): UserDto {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail in usersByEmail) throw ApiException(409, "An account with that email already exists.")
+        val user = UserDto(UUID.randomUUID().toString(), name.trim(), normalizedEmail, "OWNER")
+        usersByEmail[normalizedEmail] = UserCredentials(user, passwordHash)
+        return user
+    }
+
+    @Synchronized
     override fun houseStatus(): HouseStatusDto = house
 
     @Synchronized
@@ -103,6 +124,12 @@ class InMemorySmartHomeRepository : SmartHomeRepository {
 
     @Synchronized
     override fun alerts(userId: String): List<AlertDto> = emptyList()
+
+    @Synchronized
+    override fun deviceReadings(deviceId: String, limit: Int): List<SensorReadingDto> {
+        if (deviceData.none { it.id == deviceId }) throw ApiException(404, "Device not found.")
+        return emptyList()
+    }
 
     @Synchronized
     override fun rooms(): List<RoomDto> = roomData.toList()

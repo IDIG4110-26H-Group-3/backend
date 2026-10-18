@@ -3,8 +3,7 @@
 Ktor backend for the first frontend integration milestone. It implements the
 frontend contract for authentication, house status/activity, rooms, and
 devices, using in-memory data copied from `frontend/src/data/mock/MockDatabase.ts`.
-The repository interface is the seam for replacing the in-memory implementation
-with the shared Postgres database later.
+It can also read sensor history from the Cloud PostgreSQL schema.
 
 ## Run
 
@@ -16,9 +15,9 @@ project build tool.
 ```
 
 The service listens on `http://localhost:8080`; its routes are under `/api`,
-matching the frontend base URL convention. Login accepts any non-empty email
-with password `demo1234`, as in the frontend mock. Data resets whenever the
-process restarts.
+matching the frontend base URL convention. Without database settings, the
+in-memory demo account is `owner@house.no` with password `demo1234`; registered
+accounts reset whenever the process restarts.
 
 In `frontend/.env.local`, point the local API URL to the service:
 
@@ -28,14 +27,38 @@ VITE_LOCAL_API_URL=http://localhost:8080/api
 VITE_CLOUD_API_URL=
 ```
 
-To read alerts from PostgreSQL, set `ALERTS_JDBC_URL`, `ALERTS_DB_USER`, and
-`ALERTS_DB_PASSWORD` in the backend environment. The target database must have
-the `alerts` table from `database/creation-scripts/cloud_schema.sql`; apply
-`database/creation-scripts/alerts_table.sql` to an already initialized cloud
-database. For example, when the cloud database is published on the same
-machine, the JDBC URL is `jdbc:postgresql://localhost:5432/cloud`. Without
-these variables, the backend keeps its in-memory repository and `/api/alerts`
-returns `[]`.
+To enable PostgreSQL-backed accounts, alerts, and sensor readings, set
+`SMART_HOME_JDBC_URL`, `SMART_HOME_DB_USER`, and `SMART_HOME_DB_PASSWORD` in the
+backend environment. The connection needs access to the Cloud schema in
+`database/creation-scripts/cloud_schema.sql`; for example, when the cloud
+database is published on the same machine, use
+`jdbc:postgresql://localhost:5432/cloud`. `/api/devices/{id}/readings` reads
+from `devices` and `sensor_readings`, so sensor data reaches it through the
+existing edge buffer → sync worker → cloud ingestion pipeline. The separate
+FastAPI sensor simulator returns sample values directly and does not write to
+this database path. Configure the backend with the credentials from
+`database/cloud/.env` (do not commit them), for example:
+
+```dotenv
+SMART_HOME_JDBC_URL=jdbc:postgresql://localhost:5432/cloud
+SMART_HOME_DB_USER=postgres
+SMART_HOME_DB_PASSWORD=<your-cloud-db-password>
+```
+
+Apply `database/creation-scripts/migrations/001_create_users.sql` to an
+existing Cloud database before enabling database-backed login.
+`POST /api/auth/register` creates an account and returns a bearer token; the
+backend stores a BCrypt password hash in `users.password_hash`.
+`POST /api/auth/login` checks the supplied password against that stored hash.
+The database enforces case-insensitive email uniqueness.
+
+The readings route requires a Cloud device UUID and returns newest-first
+results (default limit 20, maximum 500); a registered device without readings
+returns `[]`. Local mock device IDs are not Cloud UUIDs. The existing
+`/api/alerts` route additionally requires the `alerts` table migration from
+`database/creation-scripts/alerts_table.sql`. The older `ALERTS_JDBC_URL`,
+`ALERTS_DB_USER`, and `ALERTS_DB_PASSWORD` variables remain supported for
+compatibility. Without database variables, the backend uses in-memory data.
 
 `CORS_ALLOWED_ORIGINS` can contain a comma-separated list of additional
 frontend origins. `http://localhost:5173` and `http://127.0.0.1:5173` are
@@ -46,13 +69,15 @@ allowed by default. `PORT` overrides the server port.
 | Method | Route | Auth | Behavior |
 |---|---|---|---|
 | GET | `/api/health` | No | Fast liveness response |
-| POST | `/api/auth/login` | No | Returns bearer token and mock user |
+| POST | `/api/auth/register` | No | Creates an account and returns a bearer token |
+| POST | `/api/auth/login` | No | Verifies stored credentials and returns a bearer token |
 | POST | `/api/auth/logout` | Yes | Revokes the current token |
 | GET | `/api/auth/me` | Yes | Returns the signed-in user |
 | GET | `/api/house` | Yes | Current house status |
 | PUT | `/api/house/mode` | Yes | Sets `HOME`, `AWAY`, or `NIGHT` |
 | GET | `/api/house/activity?limit=8` | Yes | Newest activity first |
 | GET | `/api/alerts` | Yes | Active alerts for the authenticated user (currently empty until an alert source is connected) |
+| GET | `/api/devices/{id}/readings?limit=20` | Yes | Latest sensor readings for a Cloud database device (1–500) |
 | GET | `/api/rooms` | Yes | Mock room list |
 | GET | `/api/devices` | Yes | Registered devices |
 | GET | `/api/devices/available` | Yes | Discovered, unregistered devices |
